@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>101觀景台 AR 紀念攝影框</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+#app{height:100vh;height:100dvh;height:var(--visible-height,100dvh);width:100%;display:flex;flex-direction:column;overflow:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+#preview-area{flex:1 1 0;min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
+#camera-container{position:relative;overflow:hidden;flex:none;background:#111;width:0;height:0}
+#video,#frame-overlay{position:absolute;inset:0;width:100%;height:100%;display:block}#video{object-fit:cover}#frame-overlay{object-fit:contain;pointer-events:none}
+.controls{flex:0 0 auto;display:flex;justify-content:center;align-items:center;gap:24px;min-height:80px;padding:6px 12px;background:#111;position:relative;z-index:3}
+button,a{font:inherit;touch-action:manipulation}button{cursor:pointer;border:0;color:#fff;background:#3b3b3b}button:disabled{opacity:.45;cursor:default}
+#snap-btn{width:64px;height:64px;border:5px solid #bbb;border-radius:50%;background:#fff;flex:none}#switch-btn{width:48px;height:48px;border-radius:50%;font-size:23px;flex:none}#start-btn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:12px 18px;border-radius:12px;z-index:2;white-space:nowrap}#start-btn[hidden]{display:none}
+#status{flex:0 0 auto;text-align:center;padding:4px 10px;font-size:12px;line-height:1.4;color:#fff;background:#222;overflow-wrap:anywhere;max-height:60px;overflow:auto}#status[hidden]{display:none}
+#result-modal{position:absolute;inset:0;background:#111;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px;gap:12px}#result-modal[hidden]{display:none}#result-img{display:block;min-height:0;min-width:0;flex:1 1 0;max-width:100%;width:100%;object-fit:contain}.modal-btns{flex:none;display:flex;flex-wrap:wrap;justify-content:center;gap:12px}.action-btn{padding:12px 20px;border-radius:24px;background:#555;color:#fff;text-decoration:none;font-weight:600}#download-link{background:#008d46}
+@media(max-height:360px){.controls{min-height:58px;padding:3px 8px}#snap-btn{width:52px;height:52px}#switch-btn{width:42px;height:42px}}
+</style>
+</head>
+<body>
+<main id="app">
+  <div id="preview-area">
+    <div id="camera-container"><video id="video" autoplay muted playsinline></video><img id="frame-overlay" src="frame.png" alt="紀念相框"></div>
+    <button id="start-btn" type="button">啟動相機</button>
+  </div>
+  <div id="status" role="status" aria-live="polite" hidden></div>
+  <div class="controls">
+    <button id="switch-btn" type="button" aria-label="切換前後鏡頭" title="切換前後鏡頭" disabled>🔄</button>
+    <button id="snap-btn" type="button" aria-label="拍照" title="拍照" disabled></button>
+  </div>
+  <div id="result-modal" hidden><img id="result-img" alt="合成照片"><div class="modal-btns"><button id="retake-btn" type="button" class="action-btn">重拍</button><a id="download-link" class="action-btn" download="101-trail-photo.png">儲存照片</a></div></div>
+</main>
+<canvas id="canvas" hidden></canvas>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const app=$('app'), area=$('preview-area'), stage=$('camera-container'), video=$('video'), frame=$('frame-overlay'), canvas=$('canvas');
+const snap=$('snap-btn'), flip=$('switch-btn'), start=$('start-btn'), status=$('status'), modal=$('result-modal'), result=$('result-img'), download=$('download-link');
+let front=false, stream=null, busy=false, frameReady=false, resultURL=null;
+function syncHeight(){ const h=window.visualViewport ? window.visualViewport.height : window.innerHeight; if(h>0) app.style.setProperty('--visible-height',h+'px'); fitFrame(); }
+function fitFrame(){ const ratio=frame.naturalWidth && frame.naturalHeight ? frame.naturalWidth/frame.naturalHeight : 9/16; const w=Math.max(0,Math.min(area.clientWidth,area.clientHeight*ratio)); stage.style.width=w+'px';stage.style.height=w/ratio+'px'; }
+window.addEventListener('resize',syncHeight);window.addEventListener('orientationchange',syncHeight);if(window.visualViewport)window.visualViewport.addEventListener('resize',syncHeight);if(window.ResizeObserver)new ResizeObserver(fitFrame).observe(area);
+function report(msg){status.textContent=msg;status.hidden=!msg;fitFrame();}
+function cameraReady(){return !!stream && video.readyState>=2 && video.videoWidth>0;}
+function refresh(){snap.disabled=busy||!cameraReady()||!frameReady;flip.disabled=busy||!cameraReady();start.disabled=busy;start.hidden=cameraReady();}
+function checkFrame(){frameReady=frame.complete&&frame.naturalWidth>0;fitFrame();refresh();if(!frameReady)report('相框載入失敗，請確認 frame.png 已上傳。');}
+frame.addEventListener('load',checkFrame);frame.addEventListener('error',checkFrame);if(frame.complete)checkFrame();
+video.addEventListener('loadeddata',refresh);video.addEventListener('playing',refresh);
+function stop(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;refresh();}
+async function startCamera(){if(busy)return;busy=true;stop();report('正在啟動相機…');try{if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('請使用 HTTPS 網址及 Safari、Chrome 或 Samsung Internet 開啟。');stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:front?'user':'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});video.srcObject=stream;video.style.transform=front?'scaleX(-1)':'none';await video.play();report(frameReady?'':'相框尚未載入，請確認 frame.png。');}catch(e){stop();report('相機啟動失敗：'+(e.name==='NotAllowedError'?'請允許相機權限。':e.message||e.name)+' 可按啟動相機重試。');}finally{busy=false;refresh();}}
+start.addEventListener('click',startCamera);flip.addEventListener('click',()=>{front=!front;startCamera();});
+function drawCover(ctx,source,sw,sh,dw,dh){const scale=Math.max(dw/sw,dh/sh);const cw=dw/scale,ch=dh/scale;ctx.drawImage(source,(sw-cw)/2,(sh-ch)/2,cw,ch,0,0,dw,dh);}
+function releaseResult(){if(resultURL){URL.revokeObjectURL(resultURL);resultURL=null;}result.removeAttribute('src');download.removeAttribute('href');}
+snap.addEventListener('click',()=>{if(snap.disabled)return;try{canvas.width=frame.naturalWidth;canvas.height=frame.naturalHeight;const ctx=canvas.getContext('2d');ctx.save();if(front){ctx.translate(canvas.width,0);ctx.scale(-1,1);}drawCover(ctx,video,video.videoWidth,video.videoHeight,canvas.width,canvas.height);ctx.restore();ctx.drawImage(frame,0,0,canvas.width,canvas.height);releaseResult();const url=canvas.toDataURL('image/png');result.src=url;download.href=url;modal.hidden=false;}catch(e){report('拍照失敗，請重試。');}});
+$('retake-btn').addEventListener('click',()=>{modal.hidden=true;releaseResult();});window.addEventListener('pagehide',stop);window.addEventListener('pageshow',e=>{if(e.persisted)startCamera();});syncHeight();refresh();startCamera();
+</script>
+</body>
+</html>
